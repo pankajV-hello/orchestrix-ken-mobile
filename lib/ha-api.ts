@@ -1,6 +1,7 @@
 /**
  * OrchestriX Home — Home Assistant API client.
- * Phase 3: mock data only. Phase 4: wires to real HA REST + WebSocket API.
+ * Uses mock data until HA URL+token are saved; switches to real HA REST API
+ * automatically once configured via the Home Settings screen.
  */
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -141,70 +142,210 @@ const MOCK: HomeState = {
   lastUpdated: new Date().toISOString(),
 };
 
-// In-memory mutable state for prototype interactions
+// In-memory mutable state (mock prototype + live override)
 let state: HomeState = JSON.parse(JSON.stringify(MOCK));
+let _haMode = false;  // true when real HA config is present
+
+// ── Real HA REST client ───────────────────────────────────────────────────────
+
+async function haGet(path: string): Promise<unknown> {
+  const cfg = await getHaConfig();
+  if (!cfg) throw new Error("HA not configured");
+  const res = await fetch(`${cfg.url}/api/${path}`, {
+    headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
+  });
+  if (!res.ok) throw new Error(`HA ${res.status}: ${path}`);
+  return res.json();
+}
+
+async function haPost(path: string, body: Record<string, unknown>): Promise<unknown> {
+  const cfg = await getHaConfig();
+  if (!cfg) throw new Error("HA not configured");
+  const res = await fetch(`${cfg.url}/api/${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HA ${res.status}: ${path}`);
+  return res.json();
+}
+
+// Map HA state objects → our HomeState shape
+function mapHaStates(entities: HaEntity[]): Partial<HomeState> {
+  const byId = Object.fromEntries(entities.map(e => [e.entity_id, e]));
+
+  const acUnits = entities
+    .filter(e => e.entity_id.startsWith("climate."))
+    .map(e => ({
+      id: e.entity_id,
+      name: e.attributes.friendly_name ?? e.entity_id,
+      room: e.attributes.friendly_name ?? "",
+      state: (e.state as ACUnit["state"]) ?? "off",
+      currentTemp: Number(e.attributes.current_temperature ?? 0),
+      targetTemp: Number(e.attributes.temperature ?? 22),
+      fanMode: String(e.attributes.fan_mode ?? "auto"),
+      online: e.state !== "unavailable",
+    }));
+
+  const cameras = entities
+    .filter(e => e.entity_id.startsWith("camera."))
+    .map(e => ({
+      id: e.entity_id,
+      name: e.attributes.friendly_name ?? e.entity_id,
+      location: "",
+      online: e.state !== "unavailable",
+      lastMotion: null,
+      rtspUrl: e.attributes.stream_source ?? null,
+      privacyMode: false,
+      brand: (e.entity_id.includes("sony") ? "sony" : "tapo") as "tapo" | "sony",
+    }));
+
+  const plugs = entities
+    .filter(e => e.entity_id.startsWith("switch.") && e.attributes.device_class !== "irrigation")
+    .map(e => ({
+      id: e.entity_id,
+      name: e.attributes.friendly_name ?? e.entity_id,
+      location: "",
+      state: e.state === "on",
+      powerWatts: Number(e.attributes.current_power_w ?? 0),
+      online: e.state !== "unavailable",
+    }));
+
+  const tvEntity = byId["media_player.lounge_tv"];
+  const energy: Partial<HomeState["energy"]> = {
+    solarWatts: Number(byId["sensor.ecoflow_solar_power"]?.state ?? state.energy.solarWatts),
+    batterySOC: Number(byId["sensor.ecoflow_battery_level"]?.state ?? state.energy.batterySOC),
+    batteryWatts: Number(byId["sensor.ecoflow_battery_power"]?.state ?? state.energy.batteryWatts),
+    consumptionWatts: Number(byId["sensor.ecoflow_consumption"]?.state ?? state.energy.consumptionWatts),
+    gridWatts: Number(byId["sensor.ecoflow_grid_power"]?.state ?? state.energy.gridWatts),
+    online: byId["sensor.ecoflow_solar_power"]?.state !== "unavailable",
+  };
+
+  return {
+    ...(acUnits.length > 0 && { acUnits }),
+    ...(cameras.length > 0 && { cameras }),
+    ...(plugs.length > 0 && { plugs }),
+    energy: { ...state.energy, ...energy },
+    entertainment: {
+      ...state.entertainment,
+      tvOnline: tvEntity?.state !== "unavailable",
+      tvPowered: tvEntity?.state === "on",
+      tvInput: tvEntity?.attributes.source ?? state.entertainment.tvInput,
+      tvVolume: Number(tvEntity?.attributes.volume_level ?? 0) * 100,
+    },
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
+type HaEntity = {
+  entity_id: string;
+  state: string;
+  attributes: Record<string, unknown>;
+};
 
 export async function getHomeState(): Promise<HomeState> {
-  return state;
+  const cfg = await getHaConfig();
+  if (!cfg) return state;    // No HA config → return mock
+  _haMode = true;
+  try {
+    const entities = (await haGet("states")) as HaEntity[];
+    const mapped = mapHaStates(entities);
+    state = { ...state, ...mapped };
+    return state;
+  } catch {
+    _haMode = false;
+    return state;              // HA unreachable → fall back to last known state
+  }
 }
 
 export async function resetToMock(): Promise<void> {
+  _haMode = false;
   state = JSON.parse(JSON.stringify(MOCK));
 }
 
-// ── Entity controls ──────────────────────────────────────────────────────────
+export function isHaMode(): boolean { return _haMode; }
+
+// ── Entity controls — real HA when configured, else update mock state ─────────
 
 export async function toggleAC(id: string, on: boolean): Promise<void> {
+  if (_haMode) {
+    await haPost(`services/climate/turn_${on ? "on" : "off"}`, { entity_id: id });
+  }
   const unit = state.acUnits.find(u => u.id === id);
   if (unit) unit.state = on ? "cool" : "off";
 }
 
 export async function setACMode(id: string, mode: ACUnit["state"]): Promise<void> {
+  if (_haMode) {
+    if (mode === "off") await haPost("services/climate/turn_off", { entity_id: id });
+    else await haPost("services/climate/set_hvac_mode", { entity_id: id, hvac_mode: mode });
+  }
   const unit = state.acUnits.find(u => u.id === id);
   if (unit) unit.state = mode;
 }
 
 export async function setACTemp(id: string, temp: number): Promise<void> {
+  const clamped = Math.max(16, Math.min(30, temp));
+  if (_haMode) await haPost("services/climate/set_temperature", { entity_id: id, temperature: clamped });
   const unit = state.acUnits.find(u => u.id === id);
-  if (unit) unit.targetTemp = Math.max(16, Math.min(30, temp));
+  if (unit) unit.targetTemp = clamped;
 }
 
 export async function togglePlug(id: string, on: boolean): Promise<void> {
+  if (_haMode) await haPost(`services/switch/turn_${on ? "on" : "off"}`, { entity_id: id });
   const plug = state.plugs.find(p => p.id === id);
   if (plug) { plug.state = on; if (!on) plug.powerWatts = 0; }
 }
 
 export async function setCameraPrivacy(id: string, privacy: boolean): Promise<void> {
+  // Tapo privacy via TP-Link integration service call
+  if (_haMode) {
+    await haPost("services/tplink/set_privacy_mode", { entity_id: id, privacy_mode: privacy });
+  }
   const cam = state.cameras.find(c => c.id === id);
   if (cam) cam.privacyMode = privacy;
 }
 
 export async function startIrrigationZone(id: string, minutes: number): Promise<void> {
+  if (_haMode) {
+    await haPost("services/switch/turn_on", { entity_id: id });
+    // Auto-off timer
+    await haPost("services/timer.start", { entity_id: `timer.${id.replace("switch.", "")}`, duration: `00:${String(minutes).padStart(2, "0")}:00` });
+  }
   const zone = state.irrigationZones.find(z => z.id === id);
   if (zone) { zone.state = "running"; zone.runningMinutesLeft = minutes; }
 }
 
 export async function stopIrrigationZone(id: string): Promise<void> {
+  if (_haMode) await haPost("services/switch/turn_off", { entity_id: id });
   const zone = state.irrigationZones.find(z => z.id === id);
   if (zone) { zone.state = "idle"; zone.runningMinutesLeft = null; }
 }
 
 export async function setTVPower(on: boolean): Promise<void> {
+  if (_haMode) await haPost(`services/media_player/turn_${on ? "on" : "off"}`, { entity_id: "media_player.lounge_tv" });
   state.entertainment.tvPowered = on;
 }
 
 export async function setTVInput(input: string): Promise<void> {
+  if (_haMode) await haPost("services/media_player/select_source", { entity_id: "media_player.lounge_tv", source: input });
   state.entertainment.tvInput = input;
 }
 
 export async function setTVVolume(vol: number): Promise<void> {
-  state.entertainment.tvVolume = Math.max(0, Math.min(100, vol));
+  const clamped = Math.max(0, Math.min(100, vol));
+  if (_haMode) await haPost("services/media_player/volume_set", { entity_id: "media_player.lounge_tv", volume_level: clamped / 100 });
+  state.entertainment.tvVolume = clamped;
 }
 
 export async function setBosePower(on: boolean): Promise<void> {
+  // Bose via MQTT or media_player depending on model
+  if (_haMode) await haPost(`services/media_player/turn_${on ? "on" : "off"}`, { entity_id: "media_player.bose" });
   state.entertainment.bosePowered = on;
 }
 
 export async function setBoseVolume(vol: number): Promise<void> {
-  state.entertainment.boseVolume = Math.max(0, Math.min(100, vol));
+  const clamped = Math.max(0, Math.min(100, vol));
+  if (_haMode) await haPost("services/media_player/volume_set", { entity_id: "media_player.bose", volume_level: clamped / 100 });
+  state.entertainment.boseVolume = clamped;
 }

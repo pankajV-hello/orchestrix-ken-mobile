@@ -4,7 +4,8 @@ import {
   RefreshControl, useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getHomeState } from "../../lib/ha-api";
+import { useRouter } from "expo-router";
+import { getHomeState, isHaMode } from "../../lib/ha-api";
 import type { HomeState } from "../../lib/ha-types";
 import { home, SIDEBAR_WIDTH } from "../../lib/theme";
 
@@ -17,13 +18,16 @@ export default function Overview() {
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [data, setData] = useState<HomeState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(new Date());
+  const [haConnected, setHaConnected] = useState(false);
 
   const load = useCallback(async () => {
     const s = await getHomeState();
     setData(s);
+    setHaConnected(isHaMode());
     setRefreshing(false);
   }, []);
 
@@ -58,9 +62,27 @@ export default function Overview() {
           <Text style={s.title}>OrchestriX Home</Text>
           <Text style={s.subtitle}>{FMT_DATE(now)} · {FMT_TIME(now)}</Text>
         </View>
-        <View style={[s.onlinePill, !data.internetOnline && { backgroundColor: "#450a0a" }]}>
-          <View style={[s.onlineDot, { backgroundColor: data.internetOnline ? home.success : home.danger }]} />
-          <Text style={s.onlineText}>{data.internetOnline ? "Online" : "Offline"}</Text>
+        <View style={s.headerRight}>
+          {!haConnected && (
+            <TouchableOpacity
+              style={s.connectNasBadge}
+              onPress={() => router.push("/(home)/ha-settings")}
+              activeOpacity={0.8}
+            >
+              <Text style={s.connectNasText}>Connect NAS</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            style={s.settingsBtn}
+            onPress={() => router.push("/(home)/ha-settings")}
+            activeOpacity={0.8}
+          >
+            <Text style={s.settingsIcon}>⚙</Text>
+          </TouchableOpacity>
+          <View style={[s.onlinePill, !data.internetOnline && { backgroundColor: "#450a0a" }]}>
+            <View style={[s.onlineDot, { backgroundColor: data.internetOnline ? home.success : home.danger }]} />
+            <Text style={s.onlineText}>{data.internetOnline ? "Online" : "Offline"}</Text>
+          </View>
         </View>
       </View>
 
@@ -189,7 +211,15 @@ function ActionButton({ icon, label, color }: { icon: string; label: string; col
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: home.bg },
   content: { paddingHorizontal: 20, gap: 20 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  connectNasBadge: {
+    backgroundColor: "#1a2234", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
+    borderWidth: 1, borderColor: home.accent,
+  },
+  connectNasText: { color: home.accent, fontSize: 11, fontWeight: "700" },
+  settingsBtn: { padding: 6 },
+  settingsIcon: { fontSize: 18, color: home.textMid },
   title: { color: home.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.5 },
   subtitle: { color: home.textMid, fontSize: 13, marginTop: 2 },
   onlinePill: {
