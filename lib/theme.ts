@@ -1,4 +1,4 @@
-/** OrchestriX PMO design tokens — matches the web app brand */
+/** OrchestriX design tokens — PMO (light) + Home (dark) */
 export const colors = {
   primary: "#0891b2",      // teal-600
   primaryDark: "#0e7490",  // teal-700
@@ -35,3 +35,32 @@ export function ragColor(rag?: string) {
   if (rag === "amber") return colors.ragAmber;
   return colors.ragGreen;
 }
+
+// ── Home Automation dark theme ───────────────────────────────────────────────
+export const home = {
+  bg:            "#0a0f1e",
+  card:          "#111827",
+  cardElevated:  "#1a2234",
+  border:        "#1f2937",
+  borderLight:   "#374151",
+  text:          "#f1f5f9",
+  textMid:       "#64748b",
+  textLight:     "#374151",
+
+  solar:         "#fbbf24",
+  battery:       "#34d399",
+  bitcoin:       "#f97316",
+  accent:        "#38bdf8",
+  climate:       "#60a5fa",
+  security:      "#f43f5e",
+  entertainment: "#a78bfa",
+  garden:        "#4ade80",
+  storage:       "#94a3b8",
+
+  success:       "#22c55e",
+  warning:       "#f59e0b",
+  danger:        "#ef4444",
+};
+
+export const SIDEBAR_WIDTH = 220;
+export const BOTTOM_BAR_HEIGHT = 56;

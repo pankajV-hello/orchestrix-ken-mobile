@@ -66,6 +66,11 @@ export default function Settings() {
         <Text style={s.kenSub}>6 specialist AI agents grounded in PMBOK® 7 & 8. Every output requires your review before delivery.</Text>
       </View>
 
+      {/* Home Automation */}
+      <TouchableOpacity style={s.homeBtn} onPress={() => router.push("/(home)/overview")} activeOpacity={0.8}>
+        <Text style={s.homeBtnText}>🏠  OrchestriX Home Dashboard →</Text>
+      </TouchableOpacity>
+
       {/* Sign out */}
       <TouchableOpacity style={s.logoutBtn} onPress={handleLogout} disabled={loggingOut}>
         {loggingOut
@@ -121,6 +126,11 @@ const s = StyleSheet.create({
   },
   kenTitle: { fontSize: font.sm, fontWeight: "700", color: colors.primaryDark },
   kenSub: { fontSize: 12, color: colors.primaryDark, marginTop: 4, lineHeight: 18 },
+  homeBtn: {
+    backgroundColor: "#0f172a", borderRadius: radius.md, padding: spacing.md,
+    alignItems: "center", borderWidth: 1, borderColor: "#0891b2",
+  },
+  homeBtnText: { fontSize: font.base, fontWeight: "700", color: "#38bdf8" },
   logoutBtn: {
     backgroundColor: "#fff", borderRadius: radius.md, padding: spacing.md,
     alignItems: "center", borderWidth: 1, borderColor: "#fecaca",

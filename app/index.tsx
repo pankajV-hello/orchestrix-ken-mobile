@@ -11,7 +11,8 @@ export default function Index() {
       if (token) {
         router.replace("/(tabs)/dashboard");
       } else {
-        router.replace("/(auth)/login");
+        // No PMO session — open home automation prototype
+        router.replace("/(home)/overview");
       }
     });
   }, []);
