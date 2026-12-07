@@ -1,11 +1,11 @@
 import React, { useEffect, useState, useCallback } from "react";
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  RefreshControl, useWindowDimensions,
+  RefreshControl, useWindowDimensions, Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { getHomeState, isHaMode } from "../../lib/ha-api";
+import { getHomeState, isHaMode, runMovieMode, runGoodNightMode, runAwayMode, runWaterAll } from "../../lib/ha-api";
 import type { HomeState } from "../../lib/ha-types";
 import { home, SIDEBAR_WIDTH } from "../../lib/theme";
 
@@ -141,10 +141,23 @@ export default function Overview() {
       {/* Quick actions */}
       <Section label="QUICK ACTIONS">
         <View style={s.actionRow}>
-          <ActionButton icon="🎬" label="Movie" color="#7c3aed" />
-          <ActionButton icon="🌙" label="Good Night" color="#1e40af" />
-          <ActionButton icon="🏃" label="Away" color="#b45309" />
-          <ActionButton icon="💧" label="Water All" color="#065f46" />
+          <ActionButton icon="🎬" label="Movie" color="#7c3aed"
+            onPress={async () => { await runMovieMode(); load(); }} />
+          <ActionButton icon="🌙" label="Good Night" color="#1e40af"
+            onPress={() => Alert.alert("Good Night", "Turn off TV and Bose, activate sleep scene?", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Yes", onPress: async () => { await runGoodNightMode(); load(); } },
+            ])} />
+          <ActionButton icon="🏃" label="Away" color="#b45309"
+            onPress={() => Alert.alert("Away Mode", "Turn off all ACs and entertainment?", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Yes", onPress: async () => { await runAwayMode(); load(); } },
+            ])} />
+          <ActionButton icon="💧" label="Water All" color="#065f46"
+            onPress={() => Alert.alert("Water All Zones", "Start all irrigation zones for 10 minutes?", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Start", onPress: async () => { await runWaterAll(); load(); } },
+            ])} />
         </View>
       </Section>
 
@@ -199,9 +212,9 @@ function HealthCard({ icon, label, status, detail }: {
   );
 }
 
-function ActionButton({ icon, label, color }: { icon: string; label: string; color: string }) {
+function ActionButton({ icon, label, color, onPress }: { icon: string; label: string; color: string; onPress: () => void }) {
   return (
-    <TouchableOpacity style={[s.actionBtn, { borderColor: color }]} activeOpacity={0.7}>
+    <TouchableOpacity style={[s.actionBtn, { borderColor: color }]} onPress={onPress} activeOpacity={0.7}>
       <Text style={s.actionIcon}>{icon}</Text>
       <Text style={[s.actionLabel, { color }]}>{label}</Text>
     </TouchableOpacity>

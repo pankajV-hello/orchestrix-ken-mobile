@@ -174,16 +174,18 @@ async function haPost(path: string, body: Record<string, unknown>): Promise<unkn
 function mapHaStates(entities: HaEntity[]): Partial<HomeState> {
   const byId = Object.fromEntries(entities.map(e => [e.entity_id, e]));
 
+  const fname = (e: HaEntity) => (e.attributes.friendly_name as string | undefined) ?? e.entity_id;
+
   const acUnits = entities
     .filter(e => e.entity_id.startsWith("climate."))
     .map(e => ({
       id: e.entity_id,
-      name: e.attributes.friendly_name ?? e.entity_id,
-      room: e.attributes.friendly_name ?? "",
+      name: fname(e),
+      room: fname(e),
       state: (e.state as ACUnit["state"]) ?? "off",
       currentTemp: Number(e.attributes.current_temperature ?? 0),
       targetTemp: Number(e.attributes.temperature ?? 22),
-      fanMode: String(e.attributes.fan_mode ?? "auto"),
+      fanMode: (String(e.attributes.fan_mode ?? "auto")) as "auto" | "low" | "medium" | "high",
       online: e.state !== "unavailable",
     }));
 
@@ -191,23 +193,38 @@ function mapHaStates(entities: HaEntity[]): Partial<HomeState> {
     .filter(e => e.entity_id.startsWith("camera."))
     .map(e => ({
       id: e.entity_id,
-      name: e.attributes.friendly_name ?? e.entity_id,
+      name: fname(e),
       location: "",
       online: e.state !== "unavailable",
-      lastMotion: null,
-      rtspUrl: e.attributes.stream_source ?? null,
+      lastMotion: null as string | null,
+      rtspUrl: (e.attributes.stream_source as string | null) ?? null,
       privacyMode: false,
       brand: (e.entity_id.includes("sony") ? "sony" : "tapo") as "tapo" | "sony",
     }));
 
   const plugs = entities
-    .filter(e => e.entity_id.startsWith("switch.") && e.attributes.device_class !== "irrigation")
+    .filter(e => e.entity_id.startsWith("switch.") &&
+      e.attributes.device_class !== "irrigation" &&
+      !e.entity_id.includes("zone_"))
     .map(e => ({
       id: e.entity_id,
-      name: e.attributes.friendly_name ?? e.entity_id,
+      name: fname(e),
       location: "",
       state: e.state === "on",
       powerWatts: Number(e.attributes.current_power_w ?? 0),
+      online: e.state !== "unavailable",
+    }));
+
+  const irrigationZones = entities
+    .filter(e => e.entity_id.startsWith("switch.") &&
+      (e.attributes.device_class === "irrigation" || e.entity_id.includes("zone_")))
+    .map(e => ({
+      id: e.entity_id,
+      name: fname(e),
+      state: (e.state === "on" ? "running" : "idle") as "running" | "idle" | "scheduled",
+      runningMinutesLeft: null,
+      nextRun: null,
+      lastRun: null,
       online: e.state !== "unavailable",
     }));
 
@@ -225,12 +242,13 @@ function mapHaStates(entities: HaEntity[]): Partial<HomeState> {
     ...(acUnits.length > 0 && { acUnits }),
     ...(cameras.length > 0 && { cameras }),
     ...(plugs.length > 0 && { plugs }),
+    ...(irrigationZones.length > 0 && { irrigationZones }),
     energy: { ...state.energy, ...energy },
     entertainment: {
       ...state.entertainment,
       tvOnline: tvEntity?.state !== "unavailable",
       tvPowered: tvEntity?.state === "on",
-      tvInput: tvEntity?.attributes.source ?? state.entertainment.tvInput,
+      tvInput: (tvEntity?.attributes.source as string) ?? state.entertainment.tvInput,
       tvVolume: Number(tvEntity?.attributes.volume_level ?? 0) * 100,
     },
     lastUpdated: new Date().toISOString(),
@@ -348,4 +366,48 @@ export async function setBoseVolume(vol: number): Promise<void> {
   const clamped = Math.max(0, Math.min(100, vol));
   if (_haMode) await haPost("services/media_player/volume_set", { entity_id: "media_player.bose", volume_level: clamped / 100 });
   state.entertainment.boseVolume = clamped;
+}
+
+export async function setBoseSource(source: string): Promise<void> {
+  if (_haMode) await haPost("services/media_player/select_source", { entity_id: "media_player.bose", source });
+  state.entertainment.boseSource = source;
+}
+
+export async function triggerScene(entityId: string): Promise<void> {
+  if (_haMode) await haPost("services/scene/turn_on", { entity_id: entityId });
+}
+
+export async function triggerAutomation(entityId: string): Promise<void> {
+  if (_haMode) await haPost("services/automation/trigger", { entity_id: entityId });
+}
+
+export async function runMovieMode(): Promise<void> {
+  await setTVPower(true);
+  await setTVInput("HDMI 1");
+  await setBosePower(true);
+  await setBoseVolume(35);
+  if (_haMode) await haPost("services/scene/turn_on", { entity_id: "scene.movie" }).catch(() => {});
+}
+
+export async function runGoodNightMode(): Promise<void> {
+  await setTVPower(false);
+  await setBosePower(false);
+  if (_haMode) await haPost("services/scene/turn_on", { entity_id: "scene.sleep" }).catch(() => {});
+}
+
+export async function runAwayMode(): Promise<void> {
+  await setTVPower(false);
+  await setBosePower(false);
+  for (const unit of state.acUnits) {
+    await setACMode(unit.id, "off");
+  }
+  if (_haMode) await haPost("services/automation/trigger", { entity_id: "automation.away_mode" }).catch(() => {});
+}
+
+export async function runWaterAll(): Promise<void> {
+  for (const zone of state.irrigationZones) {
+    if (zone.online && zone.state !== "running") {
+      await startIrrigationZone(zone.id, 10);
+    }
+  }
 }

@@ -4,7 +4,7 @@ import {
   RefreshControl, useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getHomeState, setTVPower, setTVInput, setTVVolume, setBosePower, setBoseVolume } from "../../lib/ha-api";
+import { getHomeState, setTVPower, setTVInput, setTVVolume, setBosePower, setBoseVolume, setBoseSource } from "../../lib/ha-api";
 import type { HomeState } from "../../lib/ha-types";
 import { home, SIDEBAR_WIDTH } from "../../lib/theme";
 
@@ -149,7 +149,7 @@ export default function Entertainment() {
                 <TouchableOpacity
                   key={src}
                   style={[s.inputChip, ent?.boseSource === src && s.inputChipActive]}
-                  onPress={async () => { data!.entertainment.boseSource = src; load(); }}
+                  onPress={async () => { await setBoseSource(src); load(); }}
                   activeOpacity={0.7}
                   disabled={!ent?.bosePowered}
                 >
